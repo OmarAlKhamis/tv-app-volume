@@ -78,36 +78,41 @@ public final class Policy {
         return clamp(Math.round(step * 100f / max));
     }
 
-    /** The most presses one switch may send: one per step of distance, since a press moves at least one step. */
-    public static int maxPresses(int fromStep, int toStep) {
-        return Math.abs(toStep - fromStep);
+    /** Presses sent together once the first one is confirmed. */
+    public static final int BATCH = 4;
+
+    /**
+     * How many presses to send next: the first one alone (it proves the TV is following the speaker's real level),
+     * then up to {@link #BATCH} at a time, never more than the distance left.
+     */
+    public static int nextBatch(boolean first, int now, int target) {
+        int left = Math.abs(target - now);
+        return Math.min(first ? 1 : BATCH, left);
+    }
+
+    /**
+     * After a batch of presses, what to do next.
+     *
+     * @param up true when stepping up
+     * @param start the level when the batch was sent
+     * @param now the level now
+     * @param sent presses in the batch
+     * @param target the level wanted
+     * @param waitedMs time since the batch was sent
+     * @param timeoutMs how long the batch may take to be confirmed
+     */
+    public static Step afterBatch(boolean up, int start, int now, int sent, int target, long waitedMs,
+                                  long timeoutMs) {
+        int moved = up ? now - start : start - now;
+        if (moved < 0) return Step.STOP;        // the other way: someone else is changing the volume
+        if (moved > sent) return Step.STOP;     // further than we pressed: someone else is pressing too
+        boolean reached = up ? now >= target : now <= target;
+        if (reached) return Step.STOP;
+        if (moved == sent) return Step.PRESS;   // every press confirmed: next batch
+        return waitedMs >= timeoutMs ? Step.STOP : Step.WAIT;
     }
 
     public enum Step { PRESS, WAIT, STOP }
-
-    /**
-     * After a volume press, what to do next, from the level before the press and the level now. Each press must
-     * be confirmed by the speaker before the next one, so a level that is stale, out of step with the speaker, or
-     * changed by someone else stops the run instead of sending more presses.
-     *
-     * @param up true when stepping up
-     * @param before the level when the last press was sent
-     * @param now the level now
-     * @param target the level wanted
-     * @param presses presses sent so far
-     * @param maxPresses the most presses this run may send
-     * @param waitedMs time since the last press
-     * @param confirmTimeoutMs how long a press may go unconfirmed
-     */
-    public static Step afterPress(boolean up, int before, int now, int target, int presses, int maxPresses,
-                                  long waitedMs, long confirmTimeoutMs) {
-        int moved = up ? now - before : before - now;
-        if (moved < 0) return Step.STOP; // moved the other way: someone else is changing the volume
-        if (moved == 0) return waitedMs >= confirmTimeoutMs ? Step.STOP : Step.WAIT;
-        boolean reached = up ? now >= target : now <= target;
-        if (reached || presses >= maxPresses) return Step.STOP;
-        return Step.PRESS;
-    }
 
     /**
      * The settings screen's group for an app: 0 for an app you have set (whatever kind it is), 1 for a video or

@@ -73,47 +73,46 @@ public class PolicyTest {
     }
 
     @Test
-    public void neverMorePressesThanTheDistance() {
-        assertEquals(23, Policy.maxPresses(37, 60));
-        assertEquals(30, Policy.maxPresses(60, 30));
-        assertEquals(0, Policy.maxPresses(40, 40));
+    public void firstPressGoesAloneThenBatchesNeverPastTheTarget() {
+        assertEquals(1, Policy.nextBatch(true, 38, 60));
+        assertEquals(4, Policy.nextBatch(false, 39, 60));
+        assertEquals(2, Policy.nextBatch(false, 58, 60));
+        assertEquals(3, Policy.nextBatch(false, 38, 35));
+        assertEquals(0, Policy.nextBatch(false, 60, 60));
     }
 
-    private static Policy.Step after(boolean up, int before, int now, int target, int presses, long waited) {
-        return Policy.afterPress(up, before, now, target, presses, 30, waited, 1500);
-    }
-
-    @Test
-    public void confirmedPressLeadsToTheNext() {
-        assertEquals(Policy.Step.PRESS, after(true, 37, 38, 60, 1, 400));
-        assertEquals(Policy.Step.PRESS, after(false, 60, 59, 30, 1, 400));
+    private static Policy.Step batch(boolean up, int start, int now, int sent, int target, long waited) {
+        return Policy.afterBatch(up, start, now, sent, target, waited, 2700);
     }
 
     @Test
-    public void unconfirmedPressWaitsThenStops() {
-        assertEquals(Policy.Step.WAIT, after(true, 37, 37, 60, 1, 400));
-        // A stale level (the TV out of step with the speaker) never moves: stop, do not keep pressing.
-        assertEquals(Policy.Step.STOP, after(true, 37, 37, 60, 1, 1500));
+    public void fullyConfirmedBatchLeadsToTheNext() {
+        assertEquals(Policy.Step.PRESS, batch(true, 39, 43, 4, 60, 1200));
+        assertEquals(Policy.Step.PRESS, batch(false, 60, 56, 4, 35, 1200));
+        assertEquals(Policy.Step.PRESS, batch(true, 38, 39, 1, 60, 500));
     }
 
     @Test
-    public void movingTheOtherWayStops() {
-        assertEquals(Policy.Step.STOP, after(true, 37, 35, 60, 1, 300));
-        assertEquals(Policy.Step.STOP, after(false, 60, 62, 30, 1, 300));
+    public void partlyConfirmedBatchWaitsThenStops() {
+        assertEquals(Policy.Step.WAIT, batch(true, 39, 41, 4, 60, 600));
+        assertEquals(Policy.Step.STOP, batch(true, 39, 41, 4, 60, 2700));
+        // A stale level never moves: the first press is never confirmed, nothing more is sent.
+        assertEquals(Policy.Step.WAIT, batch(false, 100, 100, 1, 60, 1000));
+        assertEquals(Policy.Step.STOP, batch(false, 100, 100, 1, 60, 2700));
     }
 
     @Test
-    public void reachingOrPassingTheTargetStops() {
-        assertEquals(Policy.Step.STOP, after(true, 59, 60, 60, 23, 300));
-        assertEquals(Policy.Step.STOP, after(true, 58, 61, 60, 5, 300));
-        assertEquals(Policy.Step.STOP, after(false, 32, 29, 30, 5, 300));
+    public void movingTheOtherWayOrFurtherThanPressedStops() {
+        assertEquals(Policy.Step.STOP, batch(true, 39, 37, 4, 60, 300));
+        assertEquals(Policy.Step.STOP, batch(false, 60, 61, 4, 35, 300));
+        assertEquals(Policy.Step.STOP, batch(true, 39, 45, 4, 60, 900));
     }
 
     @Test
-    public void pressBudgetStops() {
-        assertEquals(Policy.Step.STOP, Policy.afterPress(true, 40, 41, 60, 3, 3, 300, 1500));
+    public void reachingTheTargetStops() {
+        assertEquals(Policy.Step.STOP, batch(true, 56, 60, 4, 60, 1200));
+        assertEquals(Policy.Step.STOP, batch(false, 37, 35, 2, 35, 800));
     }
-
     @Test
     public void percentAndStepsConvertBothWays() {
         assertEquals(60, Policy.toStep(60, 100));

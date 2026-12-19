@@ -60,15 +60,17 @@ When sound goes to a soundbar over HDMI ARC, the TV controls the soundbar's volu
 accept only *volume up* and *volume down* there, not "go to 60". App Volume handles that by pressing volume up or
 down for you, carefully:
 
-- **One press at a time, each one confirmed.** After a press it waits for the TV to show the soundbar's new level
-  before pressing again. A press the soundbar doesn't confirm within 1.5 seconds stops the run.
+- **Every press confirmed.** The first press goes alone and must be confirmed: the TV has to show the soundbar's
+  new level, which proves it is following the soundbar's real level. Then presses go in small batches (up to 4),
+  each batch fully confirmed before the next. A batch the soundbar doesn't confirm in time stops the run.
 - **Never past the target, never more presses than the distance.** It stops as soon as it reaches or passes the
   level, and never sends more presses than the number of steps between the two levels.
-- **Your remote wins.** If the volume moves the other way while it is stepping, it stops.
+- **Your remote wins.** If the volume moves the other way, or further than App Volume pressed, it stops.
 - **Muted means hands off.** A muted TV (or a level of 0) is left alone: no presses, so it never unmutes your
   soundbar, and 0 is never remembered as an app's level.
 
-It is not fast: a soundbar tested with this app does about 1.5 steps a second, so 38 → 60 takes about 15 seconds,
+It is not instant: HDMI-CEC carries only a few presses a second, and a soundbar tested with this app moves about 2
+steps a second this way, so 41 → 60 takes about 10 seconds,
 with the TV's volume bar showing the progress. TVs with their own speakers, and soundbars that accept a level,
 change at once.
 
