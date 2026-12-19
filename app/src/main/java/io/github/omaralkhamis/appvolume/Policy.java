@@ -78,9 +78,35 @@ public final class Policy {
         return clamp(Math.round(step * 100f / max));
     }
 
-    /** Presses needed to go from one step to another on a speaker that only takes up/down: one per step. */
-    public static int presses(int fromStep, int toStep) {
+    /** The most presses one switch may send: one per step of distance, since a press moves at least one step. */
+    public static int maxPresses(int fromStep, int toStep) {
         return Math.abs(toStep - fromStep);
+    }
+
+    public enum Step { PRESS, WAIT, STOP }
+
+    /**
+     * After a volume press, what to do next, from the level before the press and the level now. Each press must
+     * be confirmed by the speaker before the next one, so a level that is stale, out of step with the speaker, or
+     * changed by someone else stops the run instead of sending more presses.
+     *
+     * @param up true when stepping up
+     * @param before the level when the last press was sent
+     * @param now the level now
+     * @param target the level wanted
+     * @param presses presses sent so far
+     * @param maxPresses the most presses this run may send
+     * @param waitedMs time since the last press
+     * @param confirmTimeoutMs how long a press may go unconfirmed
+     */
+    public static Step afterPress(boolean up, int before, int now, int target, int presses, int maxPresses,
+                                  long waitedMs, long confirmTimeoutMs) {
+        int moved = up ? now - before : before - now;
+        if (moved < 0) return Step.STOP; // moved the other way: someone else is changing the volume
+        if (moved == 0) return waitedMs >= confirmTimeoutMs ? Step.STOP : Step.WAIT;
+        boolean reached = up ? now >= target : now <= target;
+        if (reached || presses >= maxPresses) return Step.STOP;
+        return Step.PRESS;
     }
 
     /**

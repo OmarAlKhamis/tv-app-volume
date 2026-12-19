@@ -65,18 +65,23 @@ public class VolumeService extends AccessibilityService {
         String previous = current;
         current = next;
 
+        if (pending != null) handler.removeCallbacks(pending);
+        pending = null;
+        // Muted: leave everything alone. A muted TV reads its level as 0, so stepping "up to 60" from there
+        // unmutes the speaker on the first press and keeps going; and 0 is not a level to remember.
+        if (isMuted()) return;
+
         int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         int now = Policy.toPercent(audio.getStreamVolume(AudioManager.STREAM_MUSIC), max);
         Policy.Rule previousRule = previous == null ? null : store.rule(previous, apps.isNeutral(previous));
         Policy.Decision decision = Policy.onSwitch(previousRule, store.rule(next, apps.isNeutral(next)), now);
 
         if (decision.rememberForPrevious >= 0) store.remember(previous, decision.rememberForPrevious);
-        if (pending != null) handler.removeCallbacks(pending);
-        pending = null;
         if (decision.setLevel < 0) return;
 
         int target = Policy.toStep(decision.setLevel, max);
         pending = () -> {
+            if (isMuted()) return;
             try {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
             } catch (SecurityException e) {
@@ -92,37 +97,28 @@ public class VolumeService extends AccessibilityService {
 
     /** How long a direct set gets to hold before App Volume checks it. */
     private static final long CHECK_DELAY_MS = 800;
-    /**
-     * Time between volume presses when stepping. Each press is several messages on the HDMI control line, and a
-     * soundbar measured at about 2.6 steps a second fell behind anything faster, then caught up long after.
-     */
-    private static final long PRESS_INTERVAL_MS = 400;
-    /** How often the level is read while waiting for the speaker to finish. */
-    private static final long POLL_MS = 100;
-    /** The speaker is done once its level has not moved for this long. */
-    private static final long SETTLE_MS = 1200;
-    /** Stop waiting for the speaker after this long. */
-    private static final long SETTLE_TIMEOUT_MS = 6000;
-    /** Rounds of correction after the first run of presses. */
-    private static final int MAX_CORRECTIONS = 2;
-    /** A larger miss than this after a run means someone used the remote meanwhile: leave it. */
-    private static final int MAX_CORRECTION_STEPS = 6;
+    /** How often the level is read while waiting for the speaker to confirm a press. */
+    private static final long POLL_MS = 50;
+    /** A press the speaker has not confirmed in this time stops the run. */
+    private static final long CONFIRM_TIMEOUT_MS = 1500;
+    /** Pause after a confirmed press before the next one. */
+    private static final long PRESS_GAP_MS = 100;
 
     /**
      * Some speakers on HDMI ARC/eARC (soundbars, AV receivers) take only volume up and down, not a level: the TV
-     * asks the speaker for its volume and puts its own back to that, so a direct set does not hold. Their level
-     * also comes back late, so steering by it overshoots. This counts the presses from the level at the start,
-     * sends them at a pace the speaker keeps up with, waits for it to settle, and corrects a small miss.
+     * asks the speaker for its volume and puts its own back to that, so a direct set does not hold. This presses
+     * once, waits for the TV to show the speaker's new level, and only then presses again; see
+     * {@link Policy#afterPress}. It never presses while muted (a press would unmute) and never sends more presses
+     * than the distance to the target.
      */
     private final class Stepper implements Runnable {
         private final int target;
-        private boolean settling;
-        private int direction;
-        private int remaining;
-        private int corrections;
-        private int lastSeen;
-        private long lastChangeAt;
-        private long settleStart;
+        private boolean up;
+        private int maxPresses = -1;
+        private int presses;
+        private int before;
+        private long pressedAt;
+        private boolean pressNext;
 
         Stepper(int target) {
             this.target = target;
@@ -130,55 +126,59 @@ public class VolumeService extends AccessibilityService {
 
         @Override
         public void run() {
+            // Muted (by the remote, the speaker, or a level of 0): never press. A press would unmute it.
+            if (isMuted()) return;
             int now = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
             long t = android.os.SystemClock.uptimeMillis();
 
-            if (direction == 0) {
-                if (!plan(now)) return;
+            if (pressNext) {
+                pressNext = false;
+                press(now, t);
+                return;
             }
 
-            if (!settling) {
-                try {
-                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
-                } catch (SecurityException e) {
-                    Log.w(TAG, "volume change refused", e);
-                    return;
-                }
-                if (--remaining > 0) {
-                    handler.postDelayed(this, PRESS_INTERVAL_MS);
-                } else {
-                    settling = true;
-                    settleStart = t;
-                    lastSeen = now;
-                    lastChangeAt = t;
+            if (maxPresses < 0) {
+                if (now == target) return;
+                up = now < target;
+                maxPresses = Policy.maxPresses(now, target);
+                press(now, t);
+                return;
+            }
+
+            switch (Policy.afterPress(up, before, now, target, presses, maxPresses, t - pressedAt,
+                    CONFIRM_TIMEOUT_MS)) {
+                case WAIT:
                     handler.postDelayed(this, POLL_MS);
-                }
-                return;
+                    break;
+                case PRESS:
+                    pressNext = true;
+                    handler.postDelayed(this, PRESS_GAP_MS);
+                    break;
+                case STOP:
+                default:
+                    break;
             }
-
-            if (now != lastSeen) {
-                lastSeen = now;
-                lastChangeAt = t;
-            }
-            if (t - lastChangeAt < SETTLE_MS && t - settleStart < SETTLE_TIMEOUT_MS) {
-                handler.postDelayed(this, POLL_MS);
-                return;
-            }
-            if (corrections >= MAX_CORRECTIONS) return;
-            corrections++;
-            if (Math.abs(target - now) > MAX_CORRECTION_STEPS) return;
-            settling = false;
-            if (plan(now)) handler.post(this);
         }
 
-        /** Sets up a run of presses from now to the target; false when there is nothing to do. */
-        private boolean plan(int now) {
-            if (now == target) return false;
-            direction = now < target ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
-            remaining = Policy.presses(now, target);
-            return true;
+        private void press(int level, long t) {
+            try {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+            } catch (SecurityException e) {
+                Log.w(TAG, "volume change refused", e);
+                return;
+            }
+            presses++;
+            before = level;
+            pressedAt = t;
+            handler.postDelayed(this, POLL_MS);
         }
     }
+    /** Muted, by the stream's own flag or by a level of 0 (some TVs report a muted speaker only that way). */
+    private boolean isMuted() {
+        return audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
+    }
+
     @Override
     public void onInterrupt() {
     }
