@@ -3,7 +3,9 @@
 Set a volume for each app on your Android TV. Netflix always opens at 60, YouTube at 30, and everything else
 goes back to the volume you last left it at.
 
-- **Any app.** The settings screen lists every app on the TV, including apps you install later.
+- **Any app, media apps first.** The settings screen lists every app on the TV, including apps you install later,
+  in three groups: *Your settings* (the apps you have set, the latest change first), *Media apps* (video and music
+  apps it detects), then *Other apps*.
 - **Three choices per app:** *Remember my last volume*, *Always the same volume* (0–100), or *Don't change the
   volume*. Apps you haven't set follow a default, which is *Remember*. Home screens and system settings never
   change the volume unless you set them.
@@ -35,7 +37,22 @@ goes back to the volume you last left it at.
    That line replaces the list of enabled accessibility services. If you already use another one, read the list
    first (`adb shell settings get secure enabled_accessibility_services`) and join the entries with `:`.
 
-4. Open **App Volume** from the app list and choose a volume for each app.
+4. Optional, recommended: let App Volume turn itself back on. Android switches an accessibility service off when
+   its app is force-stopped (Settings → Force stop, or a "cleaner" app). With this permission, opening App Volume
+   once turns it back on:
+
+   ```
+   adb shell pm grant io.github.omaralkhamis.appvolume android.permission.WRITE_SECURE_SETTINGS
+   ```
+
+5. Open **App Volume** from the app list and choose a volume for each app.
+
+### How media apps are detected
+
+An app counts as a media app when it declares the Play Store *video* or *audio* category, offers a media browser
+service or a media-button receiver (how players talk to the system's media controls), or opens video or audio
+files. A short built-in list covers big streaming apps that declare none of these (Netflix, YouTube, Prime Video,
+Disney+, Shahid and others). Any app can be set whichever group it is in.
 
 ## Soundbars and AV receivers (HDMI ARC / eARC)
 

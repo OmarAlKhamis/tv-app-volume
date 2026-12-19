@@ -83,6 +83,15 @@ public final class Policy {
         return Math.abs(toStep - fromStep);
     }
 
+    /**
+     * The settings screen's group for an app: 0 for an app you have set (whatever kind it is), 1 for a video or
+     * music app, 2 for the rest.
+     */
+    public static int group(boolean set, boolean media) {
+        if (set) return 0;
+        return media ? 1 : 2;
+    }
+
     static int clamp(int level) {
         return Math.max(0, Math.min(100, level));
     }

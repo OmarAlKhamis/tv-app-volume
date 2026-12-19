@@ -4,6 +4,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.net.Uri;
+import android.os.Build;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
@@ -13,6 +16,7 @@ import android.view.inputmethod.InputMethodManager;
 
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,13 +31,38 @@ final class Apps {
         final String pkg;
         final String label;
         final Drawable icon;
+        /** A video or music app: listed in its own group near the top. */
+        final boolean media;
 
-        Entry(String pkg, String label, Drawable icon) {
+        Entry(String pkg, String label, Drawable icon, boolean media) {
             this.pkg = pkg;
             this.label = label;
             this.icon = icon;
+            this.media = media;
         }
     }
+
+    /**
+     * Streaming apps that are media apps whatever they declare. Most apps are found without this list (see
+     * {@link #mediaApps()}); it covers the big ones that declare nothing a TV can read.
+     */
+    private static final Set<String> KNOWN_MEDIA = new HashSet<>(Arrays.asList(
+            "com.netflix.ninja",
+            "com.google.android.youtube.tv",
+            "com.google.android.youtube.tvkids",
+            "com.google.android.youtube.tvmusic",
+            "com.google.android.videos",
+            "com.amazon.amazonvideo.livingroom",
+            "com.disney.disneyplus",
+            "com.apple.atve.androidtv.appletv",
+            "com.wbd.stream",
+            "com.spotify.tv.android",
+            "tv.twitch.android.app",
+            "com.plexapp.android",
+            "org.jellyfin.androidtv",
+            "org.videolan.vlc",
+            "com.mxtech.videoplayer.ad",
+            "net.mbc.shahidTV"));
 
     private static final Set<String> SETTINGS_APPS = new HashSet<>();
 
@@ -89,15 +118,48 @@ final class Apps {
     /** Every app you can open from the TV's app list, sorted by name. */
     List<Entry> list() {
         Set<String> seen = new HashSet<>();
+        Set<String> media = mediaApps();
         List<Entry> out = new ArrayList<>();
         for (ResolveInfo info : launcherActivities()) {
             String pkg = info.activityInfo.packageName;
             if (!seen.add(pkg) || pkg.equals(context.getPackageName())) continue;
-            out.add(new Entry(pkg, String.valueOf(info.loadLabel(pm)), info.loadIcon(pm)));
+            out.add(new Entry(pkg, String.valueOf(info.loadLabel(pm)), info.loadIcon(pm), media.contains(pkg)));
         }
         Collator collator = Collator.getInstance();
         Collections.sort(out, (a, b) -> collator.compare(a.label, b.label));
         return out;
+    }
+
+    /**
+     * Video and music apps, found from what they declare: the Play Store category (video or audio), a media
+     * browser service or media-button receiver (how music and video apps talk to the system's media controls),
+     * opening video or audio files, plus {@link #KNOWN_MEDIA}. Home screens and settings never count.
+     */
+    private Set<String> mediaApps() {
+        Set<String> media = new HashSet<>(KNOWN_MEDIA);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            for (ApplicationInfo info : pm.getInstalledApplications(0)) {
+                if (info.category == ApplicationInfo.CATEGORY_VIDEO
+                        || info.category == ApplicationInfo.CATEGORY_AUDIO) {
+                    media.add(info.packageName);
+                }
+            }
+        }
+        for (ResolveInfo info : pm.queryIntentServices(new Intent("android.media.browse.MediaBrowserService"), 0)) {
+            media.add(info.serviceInfo.packageName);
+        }
+        for (ResolveInfo info : pm.queryBroadcastReceivers(new Intent(Intent.ACTION_MEDIA_BUTTON), 0)) {
+            media.add(info.activityInfo.packageName);
+        }
+        for (String type : new String[]{"video/*", "audio/*"}) {
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(Uri.parse("file:///x"), type);
+            for (ResolveInfo info : pm.queryIntentActivities(view, 0)) media.add(info.activityInfo.packageName);
+        }
+        Set<String> neutral = new HashSet<>();
+        for (String pkg : media) if (isNeutral(pkg)) neutral.add(pkg);
+        media.removeAll(neutral);
+        return media;
     }
 
     private boolean isActivity(String pkg, String cls) {

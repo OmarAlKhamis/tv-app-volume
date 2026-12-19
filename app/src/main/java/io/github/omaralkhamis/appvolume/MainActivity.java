@@ -19,18 +19,35 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** The settings screen: every app on the TV, and what App Volume does when it opens. */
 public class MainActivity extends Activity {
-    private static final int ROW_STATUS = 0;
-    private static final int ROW_DEFAULT = 1;
-    private static final int HEADER_ROWS = 2;
+    /** One line of the list: the on/off status, the default, a group heading, or an app. */
+    private static final class Row {
+        static final int STATUS = 0;
+        static final int DEFAULT = 1;
+        static final int HEADER = 2;
+        static final int APP = 3;
+
+        final int type;
+        final int headerText;
+        final Apps.Entry entry;
+
+        Row(int type, int headerText, Apps.Entry entry) {
+            this.type = type;
+            this.headerText = headerText;
+            this.entry = entry;
+        }
+    }
 
     private Store store;
     private Apps apps;
     private List<Apps.Entry> entries = new ArrayList<>();
+    private final List<Row> rows = new ArrayList<>();
     private Adapter adapter;
+    private ListView list;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -39,7 +56,7 @@ public class MainActivity extends Activity {
         store = new Store(this);
         apps = new Apps(this);
         adapter = new Adapter();
-        ListView list = findViewById(R.id.list);
+        list = findViewById(R.id.list);
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> onRow(position));
     }
@@ -49,16 +66,57 @@ public class MainActivity extends Activity {
         super.onResume();
         apps.invalidate();
         entries = apps.list();
+        refresh(null);
+        if (!VolumeService.isRunning() && Repair.ensureEnabled(this)) {
+            // The service binds a moment after it is put back; show the new status once it has.
+            list.postDelayed(() -> adapter.notifyDataSetChanged(), 1500);
+        }
+    }
+
+    /**
+     * Rebuilds the list: apps you have set (newest change first), then video and music apps, then the rest.
+     * When an app's setting just changed, the selection follows it to its new place.
+     */
+    private void refresh(String follow) {
+        List<Apps.Entry> set = new ArrayList<>();
+        List<Apps.Entry> media = new ArrayList<>();
+        List<Apps.Entry> other = new ArrayList<>();
+        for (Apps.Entry entry : entries) {
+            int group = Policy.group(store.explicitMode(entry.pkg) != null, entry.media);
+            (group == 0 ? set : group == 1 ? media : other).add(entry);
+        }
+        Collections.sort(set, (a, b) -> Long.compare(store.changedAt(b.pkg), store.changedAt(a.pkg)));
+        rows.clear();
+        rows.add(new Row(Row.STATUS, 0, null));
+        rows.add(new Row(Row.DEFAULT, 0, null));
+        addGroup(R.string.group_set, set);
+        addGroup(R.string.group_media, media);
+        addGroup(R.string.group_other, other);
         adapter.notifyDataSetChanged();
+        if (follow == null) return;
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            if (row.entry != null && row.entry.pkg.equals(follow)) {
+                list.setSelection(i);
+                break;
+            }
+        }
+    }
+
+    private void addGroup(int title, List<Apps.Entry> group) {
+        if (group.isEmpty()) return;
+        rows.add(new Row(Row.HEADER, title, null));
+        for (Apps.Entry entry : group) rows.add(new Row(Row.APP, 0, entry));
     }
 
     private void onRow(int position) {
-        if (position == ROW_STATUS) {
+        Row row = rows.get(position);
+        if (row.type == Row.STATUS) {
             showHowToTurnOn();
-        } else if (position == ROW_DEFAULT) {
+        } else if (row.type == Row.DEFAULT) {
             chooseDefault();
-        } else {
-            chooseFor(entries.get(position - HEADER_ROWS));
+        } else if (row.type == Row.APP) {
+            chooseFor(row.entry);
         }
     }
 
@@ -84,7 +142,7 @@ public class MainActivity extends Activity {
                 .setTitle(R.string.default_title)
                 .setSingleChoiceItems(items, checked, (d, which) -> {
                     store.setDefaultMode(which == 1 ? Policy.Mode.OFF : Policy.Mode.REMEMBER);
-                    adapter.notifyDataSetChanged();
+                    refresh(null);
                     d.dismiss();
                 })
                 .show();
@@ -107,7 +165,7 @@ public class MainActivity extends Activity {
                     else if (which == 1) chooseLevel(entry);
                     else if (which == 2) store.setMode(entry.pkg, Policy.Mode.OFF);
                     else store.setMode(entry.pkg, null);
-                    adapter.notifyDataSetChanged();
+                    if (which != 1) refresh(entry.pkg);
                 })
                 .show();
     }
@@ -154,7 +212,7 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton(R.string.save, (d, w) -> {
                     store.setFixed(entry.pkg, bar.getProgress());
-                    adapter.notifyDataSetChanged();
+                    refresh(entry.pkg);
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .create();
@@ -188,7 +246,27 @@ public class MainActivity extends Activity {
     private final class Adapter extends BaseAdapter {
         @Override
         public int getCount() {
-            return HEADER_ROWS + entries.size();
+            return rows.size();
+        }
+
+        @Override
+        public int getViewTypeCount() {
+            return 2;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return rows.get(position).type == Row.HEADER ? 1 : 0;
+        }
+
+        @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isEnabled(int position) {
+            return rows.get(position).type != Row.HEADER;
         }
 
         @Override
@@ -203,22 +281,29 @@ public class MainActivity extends Activity {
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            Row item = rows.get(position);
+            if (item.type == Row.HEADER) {
+                TextView header = (TextView) (convertView != null ? convertView
+                        : LayoutInflater.from(MainActivity.this).inflate(R.layout.row_header, parent, false));
+                header.setText(item.headerText);
+                return header;
+            }
             View row = convertView != null ? convertView
                     : LayoutInflater.from(MainActivity.this).inflate(R.layout.row_app, parent, false);
             ImageView icon = row.findViewById(R.id.icon);
             TextView title = row.findViewById(R.id.title);
             TextView sub = row.findViewById(R.id.summary);
-            if (position == ROW_STATUS) {
+            if (item.type == Row.STATUS) {
                 boolean on = VolumeService.isRunning();
                 icon.setImageResource(R.mipmap.ic_launcher);
                 title.setText(on ? R.string.status_on : R.string.status_off);
                 sub.setText(on ? R.string.status_on_sub : R.string.status_off_sub);
-            } else if (position == ROW_DEFAULT) {
+            } else if (item.type == Row.DEFAULT) {
                 icon.setImageResource(R.mipmap.ic_launcher);
                 title.setText(R.string.default_title);
                 sub.setText(describeMode(store.defaultMode()));
             } else {
-                Apps.Entry entry = entries.get(position - HEADER_ROWS);
+                Apps.Entry entry = item.entry;
                 icon.setImageDrawable(entry.icon);
                 title.setText(entry.label);
                 sub.setText(summary(entry.pkg));

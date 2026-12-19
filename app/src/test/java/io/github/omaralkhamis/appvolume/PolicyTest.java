@@ -65,6 +65,14 @@ public class PolicyTest {
     }
 
     @Test
+    public void appsYouSetComeFirstThenMediaThenTheRest() {
+        assertEquals(0, Policy.group(true, true));
+        assertEquals(0, Policy.group(true, false));
+        assertEquals(1, Policy.group(false, true));
+        assertEquals(2, Policy.group(false, false));
+    }
+
+    @Test
     public void onePressPerStep() {
         assertEquals(23, Policy.presses(37, 60));
         assertEquals(30, Policy.presses(60, 30));

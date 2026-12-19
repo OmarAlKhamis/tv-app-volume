@@ -50,16 +50,24 @@ final class Store {
         return prefs.getInt("last_" + pkg, -1);
     }
 
+    /** Sets the mode for this app, or puts it back on the default with null. */
     void setMode(String pkg, Policy.Mode mode) {
         if (mode == null) {
-            prefs.edit().remove("mode_" + pkg).apply();
+            prefs.edit().remove("mode_" + pkg).remove("changed_" + pkg).apply();
         } else {
-            prefs.edit().putString("mode_" + pkg, mode.name()).apply();
+            prefs.edit().putString("mode_" + pkg, mode.name())
+                    .putLong("changed_" + pkg, System.currentTimeMillis()).apply();
         }
     }
 
     void setFixed(String pkg, int level) {
-        prefs.edit().putString("mode_" + pkg, Policy.Mode.FIXED.name()).putInt("fixed_" + pkg, level).apply();
+        prefs.edit().putString("mode_" + pkg, Policy.Mode.FIXED.name()).putInt("fixed_" + pkg, level)
+                .putLong("changed_" + pkg, System.currentTimeMillis()).apply();
+    }
+
+    /** When this app's setting was last changed (milliseconds), or 0 for an app set before this was kept. */
+    long changedAt(String pkg) {
+        return prefs.getLong("changed_" + pkg, 0);
     }
 
     void remember(String pkg, int level) {

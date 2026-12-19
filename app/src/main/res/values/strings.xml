@@ -20,6 +20,10 @@
     <string name="summary_remember_new">Remembers (nothing yet)</string>
     <string name="summary_default">%1$s · default</string>
 
+    <string name="group_set">Your settings</string>
+    <string name="group_media">Media apps</string>
+    <string name="group_other">Other apps</string>
+
     <string name="level_title">Volume for %1$s</string>
     <string name="save">Save</string>
 
