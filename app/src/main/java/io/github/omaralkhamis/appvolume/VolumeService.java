@@ -62,6 +62,7 @@ public class VolumeService extends AccessibilityService {
         if (!apps.isAppSwitch(event.getPackageName(), event.getClassName())) return;
         String next = event.getPackageName().toString();
         if (next.equals(current)) return;
+        Log.i(TAG, "switch " + current + " -> " + next + " (" + event.getClassName() + ")");
         String previous = current;
         current = next;
 

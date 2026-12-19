@@ -78,6 +78,7 @@ final class Apps {
     private final Map<String, Boolean> activityCache = new HashMap<>();
     private Set<String> homeApps;
     private Set<String> launchable;
+    private Set<String> entryScreens;
     private Set<String> keyboards;
 
     Apps(Context context) {
@@ -89,6 +90,7 @@ final class Apps {
         activityCache.clear();
         homeApps = null;
         launchable = null;
+        entryScreens = null;
         keyboards = null;
     }
 
@@ -162,11 +164,43 @@ final class Apps {
         return media;
     }
 
+    /**
+     * An activity that is a screen of its own, not a panel laid over the app you are in. A see-through activity is a
+     * panel (the TV's input picker, picture menu and the like) unless it is the screen an app opens on from the app
+     * list or the home screen: some apps, Netflix among them, draw their main screen see-through. The settings side
+     * panel is a panel either way.
+     */
     private boolean isActivity(String pkg, String cls) {
         try {
             ActivityInfo info = pm.getActivityInfo(new ComponentName(pkg, cls), 0);
-            return info != null;
+            if (info == null) return false;
+            boolean panel = isOverlay(info)
+                    && (SETTINGS_APPS.contains(pkg) || !entryScreens().contains(pkg + "/" + cls));
+            return !panel;
         } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    /**
+     * A see-through or floating activity, such as the TV's settings side panel or its input picker: the app behind
+     * stays on screen and keeps playing, so opening one is not a switch to another app.
+     */
+    private boolean isOverlay(ActivityInfo info) {
+        int theme = info.getThemeResource();
+        if (theme == 0) return false;
+        try {
+            Context app = context.createPackageContext(info.packageName, 0);
+            app.setTheme(theme);
+            // Attribute ids in ascending order, as obtainStyledAttributes requires.
+            android.content.res.TypedArray a = app.getTheme().obtainStyledAttributes(
+                    new int[] {android.R.attr.windowIsFloating, android.R.attr.windowIsTranslucent});
+            try {
+                return a.getBoolean(0, false) || a.getBoolean(1, false);
+            } finally {
+                a.recycle();
+            }
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             return false;
         }
     }
@@ -186,6 +220,21 @@ final class Apps {
             for (ResolveInfo info : launcherActivities()) launchable.add(info.activityInfo.packageName);
         }
         return launchable;
+    }
+
+    /** "pkg/class" of every screen an app opens on from the app list or as the home screen. */
+    private Set<String> entryScreens() {
+        if (entryScreens == null) {
+            entryScreens = new HashSet<>();
+            List<ResolveInfo> all = launcherActivities();
+            all.addAll(pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0));
+            for (ResolveInfo info : all) {
+                ActivityInfo a = info.activityInfo;
+                entryScreens.add(a.packageName + "/" + a.name);
+                if (a.targetActivity != null) entryScreens.add(a.packageName + "/" + a.targetActivity);
+            }
+        }
+        return entryScreens;
     }
 
     private Set<String> homeApps() {
