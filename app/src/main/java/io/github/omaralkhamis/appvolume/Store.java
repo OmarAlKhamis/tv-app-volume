@@ -74,6 +74,15 @@ final class Store {
         prefs.edit().putInt("last_" + pkg, level).apply();
     }
 
+    /** True when a direct volume set did not hold last time on this output, so it needs stepping. */
+    boolean stepOnly(String route) {
+        return prefs.getBoolean("step_only_" + route, false);
+    }
+
+    void setStepOnly(String route, boolean stepOnly) {
+        prefs.edit().putBoolean("step_only_" + route, stepOnly).apply();
+    }
+
     private static Policy.Mode parse(String value, Policy.Mode fallback) {
         if (value == null) return fallback;
         try {

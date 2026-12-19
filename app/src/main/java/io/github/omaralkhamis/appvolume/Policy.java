@@ -78,42 +78,48 @@ public final class Policy {
         return clamp(Math.round(step * 100f / max));
     }
 
-    /** Presses sent together once the first one is confirmed. */
-    public static final int BATCH = 4;
-
     /**
-     * How many presses to send next: the first one alone (it proves the TV is following the speaker's real level),
-     * then up to {@link #BATCH} at a time, never more than the distance left.
+     * The most presses waiting to be confirmed at any time, once the first is confirmed. A speaker works through
+     * queued presses at its own pace and reports once at the end, over a second later, so sending everything that is
+     * left at once is fastest. If you mute while stepping up, presses already sent still arrive, and a volume-up
+     * unmutes most speakers.
      */
-    public static int nextBatch(boolean first, int now, int target) {
-        int left = Math.abs(target - now);
-        return Math.min(first ? 1 : BATCH, left);
-    }
+    public static final int IN_FLIGHT = 100;
+
+    /** {@link #presses} says to stop. */
+    public static final int STOP = -1;
 
     /**
-     * After a batch of presses, what to do next.
+     * How many volume presses to send now, when stepping a speaker that takes only up and down.
+     *
+     * The first press goes alone and must be confirmed: that proves the TV is following the speaker's real level
+     * (a stale or muted level never moves). After that presses keep flowing, topped up as each one is confirmed,
+     * with at most {@link #IN_FLIGHT} unconfirmed, and never more in all than the distance to the target.
      *
      * @param up true when stepping up
-     * @param start the level when the batch was sent
+     * @param origin the level when stepping started
      * @param now the level now
-     * @param sent presses in the batch
      * @param target the level wanted
-     * @param waitedMs time since the batch was sent
-     * @param timeoutMs how long the batch may take to be confirmed
+     * @param sent presses sent so far
+     * @param sinceProgressMs time since the last press was sent or confirmed
+     * @param timeoutMs how long one unconfirmed press may wait
+     * @param perPressMs extra wait for each further unconfirmed press (a speaker can work through a queue and
+     *     report once at the end)
+     * @return presses to send now (0 to wait), or {@link #STOP}
      */
-    public static Step afterBatch(boolean up, int start, int now, int sent, int target, long waitedMs,
-                                  long timeoutMs) {
-        int moved = up ? now - start : start - now;
-        if (moved < 0) return Step.STOP;        // the other way: someone else is changing the volume
-        if (moved > sent) return Step.STOP;     // further than we pressed: someone else is pressing too
-        boolean reached = up ? now >= target : now <= target;
-        if (reached) return Step.STOP;
-        if (moved == sent) return Step.PRESS;   // every press confirmed: next batch
-        return waitedMs >= timeoutMs ? Step.STOP : Step.WAIT;
+    public static int presses(boolean up, int origin, int now, int target, int sent, long sinceProgressMs,
+                              long timeoutMs, long perPressMs) {
+        int moved = up ? now - origin : origin - now;
+        int distance = Math.abs(target - origin);
+        if (moved < 0) return STOP;                     // the other way: someone else is changing the volume
+        if (moved > sent) return STOP;                  // further than pressed: someone else is pressing too
+        if (up ? now >= target : now <= target) return STOP;
+        int unconfirmed = sent - moved;
+        if (unconfirmed > 0 && sinceProgressMs >= timeoutMs + perPressMs * (unconfirmed - 1)) return STOP;
+        int room = moved == 0 ? 1 : IN_FLIGHT; // alone until the first is confirmed
+        int send = Math.min(room - unconfirmed, distance - sent);
+        return Math.max(0, send);
     }
-
-    public enum Step { PRESS, WAIT, STOP }
-
     /**
      * The settings screen's group for an app: 0 for an app you have set (whatever kind it is), 1 for a video or
      * music app, 2 for the rest.

@@ -80,8 +80,15 @@ public class VolumeService extends AccessibilityService {
         if (decision.setLevel < 0) return;
 
         int target = Policy.toStep(decision.setLevel, max);
+        boolean stepOnly = store.stepOnly(outputRoute());
         pending = () -> {
             if (isMuted()) return;
+            if (stepOnly) {
+                // This output has needed stepping before: skip the direct set and its wait.
+                pending = new Stepper(target, false);
+                handler.post(pending);
+                return;
+            }
             try {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
             } catch (SecurityException e) {
@@ -89,42 +96,58 @@ public class VolumeService extends AccessibilityService {
                 Log.w(TAG, "volume change refused", e);
                 return;
             }
-            pending = new Stepper(target);
+            pending = new Stepper(target, true);
             handler.postDelayed(pending, CHECK_DELAY_MS);
         };
         handler.postDelayed(pending, APPLY_DELAY_MS);
     }
 
+    /**
+     * Where the sound goes, as far as stepping is concerned: "arc" when a speaker is on HDMI ARC/eARC (it may take
+     * only up and down), "local" otherwise.
+     */
+    private String outputRoute() {
+        for (android.media.AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int type = d.getType();
+            if (type == android.media.AudioDeviceInfo.TYPE_HDMI_ARC || type == TYPE_HDMI_EARC) return "arc";
+        }
+        return "local";
+    }
+
+    /** AudioDeviceInfo.TYPE_HDMI_EARC, added in API 31. */
+    private static final int TYPE_HDMI_EARC = 29;
+
     /** How long a direct set gets to hold before App Volume checks it. */
     private static final long CHECK_DELAY_MS = 800;
     /** How often the level is read while waiting for the speaker to confirm presses. */
-    private static final long POLL_MS = 50;
-    /** A batch the speaker has not fully confirmed in this time, plus {@link #CONFIRM_PER_PRESS_MS} a press, stops the run. */
+    private static final long POLL_MS = 40;
+    /** Presses not confirmed in this time, since the last one was sent or confirmed, stop the run. */
     private static final long CONFIRM_TIMEOUT_MS = 1500;
-    /** The HDMI control line carries about 3-4 presses a second, so a batch takes longer to confirm. */
-    private static final long CONFIRM_PER_PRESS_MS = 300;
+    /** Extra wait for each further unconfirmed press. */
+    private static final long CONFIRM_PER_PRESS_MS = 250;
 
     /**
      * Some speakers on HDMI ARC/eARC (soundbars, AV receivers) take only volume up and down, not a level: the TV
      * asks the speaker for its volume and puts its own back to that, so a direct set does not hold. This presses
-     * volume up or down for it:
-     *
-     * - the first press goes alone and must be confirmed, which proves the TV is following the speaker's real
-     *   level (a stale or muted level never moves);
-     * - then batches of {@link Policy#BATCH} presses go at once (the TV queues them and sends them as fast as the
-     *   HDMI line allows), each batch fully confirmed before the next, never more than the distance left;
-     * - muted, a move the other way, or a move further than pressed stops it; see {@link Policy#afterBatch}.
+     * volume up or down for it, by {@link Policy#presses}: the first press alone and confirmed, then a steady
+     * everything that is left at once, never more than the distance. Muted, a move the
+     * other way, or a move further than pressed stops it.
      */
     private final class Stepper implements Runnable {
         private final int target;
+        /** A direct set was tried first: learn from whether it held. */
+        private final boolean afterDirectSet;
         private boolean started;
         private boolean up;
-        private int batchStart;
+        private int origin;
         private int sent;
-        private long sentAt;
+        private int lastNow;
+        private long progressAt;
+        private boolean resynced;
 
-        Stepper(int target) {
+        Stepper(int target, boolean afterDirectSet) {
             this.target = target;
+            this.afterDirectSet = afterDirectSet;
         }
 
         @Override
@@ -135,42 +158,47 @@ public class VolumeService extends AccessibilityService {
             long t = android.os.SystemClock.uptimeMillis();
 
             if (!started) {
+                if (afterDirectSet) store.setStepOnly(outputRoute(), now != target);
                 if (now == target) return;
                 started = true;
                 up = now < target;
-                sendBatch(now, t, true);
-                return;
+                origin = now;
+                lastNow = now;
+                progressAt = t;
+            }
+            if (now != lastNow) {
+                lastNow = now;
+                progressAt = t;
             }
 
-            long timeout = CONFIRM_TIMEOUT_MS + CONFIRM_PER_PRESS_MS * sent;
-            switch (Policy.afterBatch(up, batchStart, now, sent, target, t - sentAt, timeout)) {
-                case WAIT:
+            int count = Policy.presses(up, origin, now, target, sent, t - progressAt, CONFIRM_TIMEOUT_MS,
+                    CONFIRM_PER_PRESS_MS);
+            if (count == Policy.STOP) {
+                // Stalled just short: the speaker dropped a press or two. Count them as lost and finish, once.
+                int moved = up ? now - origin : origin - now;
+                int unconfirmed = sent - moved;
+                boolean short_ = up ? now < target : now > target;
+                if (!resynced && short_ && moved > 0 && unconfirmed > 0 && unconfirmed <= 2) {
+                    resynced = true;
+                    sent = moved;
+                    progressAt = t;
                     handler.postDelayed(this, POLL_MS);
-                    break;
-                case PRESS:
-                    sendBatch(now, t, false);
-                    break;
-                case STOP:
-                default:
-                    break;
-            }
-        }
-
-        private void sendBatch(int now, long t, boolean first) {
-            int count = Policy.nextBatch(first, now, target);
-            if (count <= 0) return;
-            int direction = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
-            try {
-                for (int i = 0; i < count; i++) {
-                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
                 }
-            } catch (SecurityException e) {
-                Log.w(TAG, "volume change refused", e);
                 return;
             }
-            batchStart = now;
-            sent = count;
-            sentAt = t;
+            if (count > 0) {
+                int direction = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+                try {
+                    for (int i = 0; i < count; i++) {
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
+                    }
+                } catch (SecurityException e) {
+                    Log.w(TAG, "volume change refused", e);
+                    return;
+                }
+                sent += count;
+                progressAt = t;
+            }
             handler.postDelayed(this, POLL_MS);
         }
     }

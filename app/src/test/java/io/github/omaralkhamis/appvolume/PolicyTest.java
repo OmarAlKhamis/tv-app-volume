@@ -72,46 +72,48 @@ public class PolicyTest {
         assertEquals(2, Policy.group(false, false));
     }
 
-    @Test
-    public void firstPressGoesAloneThenBatchesNeverPastTheTarget() {
-        assertEquals(1, Policy.nextBatch(true, 38, 60));
-        assertEquals(4, Policy.nextBatch(false, 39, 60));
-        assertEquals(2, Policy.nextBatch(false, 58, 60));
-        assertEquals(3, Policy.nextBatch(false, 38, 35));
-        assertEquals(0, Policy.nextBatch(false, 60, 60));
-    }
-
-    private static Policy.Step batch(boolean up, int start, int now, int sent, int target, long waited) {
-        return Policy.afterBatch(up, start, now, sent, target, waited, 2700);
+    private static int p(boolean up, int origin, int now, int target, int sent, long since) {
+        return Policy.presses(up, origin, now, target, sent, since, 1500, 0);
     }
 
     @Test
-    public void fullyConfirmedBatchLeadsToTheNext() {
-        assertEquals(Policy.Step.PRESS, batch(true, 39, 43, 4, 60, 1200));
-        assertEquals(Policy.Step.PRESS, batch(false, 60, 56, 4, 35, 1200));
-        assertEquals(Policy.Step.PRESS, batch(true, 38, 39, 1, 60, 500));
+    public void firstPressGoesAloneUntilConfirmed() {
+        assertEquals(1, p(true, 38, 38, 60, 0, 0));
+        assertEquals(0, p(true, 38, 38, 60, 1, 300));
+        // A stale level never moves: the one press is never confirmed and nothing more is sent.
+        assertEquals(Policy.STOP, p(false, 100, 100, 60, 1, 1500));
     }
 
     @Test
-    public void partlyConfirmedBatchWaitsThenStops() {
-        assertEquals(Policy.Step.WAIT, batch(true, 39, 41, 4, 60, 600));
-        assertEquals(Policy.Step.STOP, batch(true, 39, 41, 4, 60, 2700));
-        // A stale level never moves: the first press is never confirmed, nothing more is sent.
-        assertEquals(Policy.Step.WAIT, batch(false, 100, 100, 1, 60, 1000));
-        assertEquals(Policy.Step.STOP, batch(false, 100, 100, 1, 60, 2700));
+    public void thenSendsEverythingLeftAtOnce() {
+        assertEquals(21, p(true, 38, 39, 60, 1, 0));   // first confirmed: the other 21 at once
+        assertEquals(0, p(true, 38, 39, 60, 22, 200)); // all sent: wait
+        assertEquals(24, p(false, 60, 59, 35, 1, 0));  // down the same
     }
 
     @Test
-    public void movingTheOtherWayOrFurtherThanPressedStops() {
-        assertEquals(Policy.Step.STOP, batch(true, 39, 37, 4, 60, 300));
-        assertEquals(Policy.Step.STOP, batch(false, 60, 61, 4, 35, 300));
-        assertEquals(Policy.Step.STOP, batch(true, 39, 45, 4, 60, 900));
+    public void neverMoreInAllThanTheDistance() {
+        assertEquals(2, p(true, 38, 57, 60, 20, 0));  // 22 to go in all: only 2 left
+        assertEquals(0, p(true, 38, 58, 60, 22, 0));
+        assertEquals(1, p(true, 59, 59, 60, 0, 0));
     }
 
     @Test
-    public void reachingTheTargetStops() {
-        assertEquals(Policy.Step.STOP, batch(true, 56, 60, 4, 60, 1200));
-        assertEquals(Policy.Step.STOP, batch(false, 37, 35, 2, 35, 800));
+    public void unconfirmedTooLongStops() {
+        assertEquals(0, p(true, 38, 59, 60, 22, 1400));
+        assertEquals(Policy.STOP, p(true, 38, 59, 60, 22, 1500));
+        // A queue of 21 gets longer: 1500 + 20 x 250.
+        assertEquals(0, Policy.presses(true, 38, 39, 60, 22, 6250, 1500, 250));
+        assertEquals(Policy.STOP, Policy.presses(true, 38, 39, 60, 22, 6500, 1500, 250));
+    }
+
+    @Test
+    public void otherWayFurtherThanPressedOrTargetReachedStops() {
+        assertEquals(Policy.STOP, p(true, 38, 37, 60, 5, 0));
+        assertEquals(Policy.STOP, p(false, 60, 61, 35, 5, 0));
+        assertEquals(Policy.STOP, p(true, 38, 45, 60, 5, 0));
+        assertEquals(Policy.STOP, p(true, 38, 60, 60, 22, 0));
+        assertEquals(Policy.STOP, p(false, 60, 35, 35, 25, 0));
     }
     @Test
     public void percentAndStepsConvertBothWays() {

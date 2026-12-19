@@ -61,18 +61,20 @@ accept only *volume up* and *volume down* there, not "go to 60". App Volume hand
 down for you, carefully:
 
 - **Every press confirmed.** The first press goes alone and must be confirmed: the TV has to show the soundbar's
-  new level, which proves it is following the soundbar's real level. Then presses go in small batches (up to 4),
-  each batch fully confirmed before the next. A batch the soundbar doesn't confirm in time stops the run.
+  new level, which proves it is following the soundbar's real level. Then the rest go at once: the soundbar works
+  through them at its own pace and reports its new level at the end. If it doesn't get there in time, the run
+  stops, and if it is a press or two short it sends just those.
 - **Never past the target, never more presses than the distance.** It stops as soon as it reaches or passes the
   level, and never sends more presses than the number of steps between the two levels.
 - **Your remote wins.** If the volume moves the other way, or further than App Volume pressed, it stops.
 - **Muted means hands off.** A muted TV (or a level of 0) is left alone: no presses, so it never unmutes your
   soundbar, and 0 is never remembered as an app's level.
 
-It is not instant: HDMI-CEC carries only a few presses a second, and a soundbar tested with this app moves about 2
-steps a second this way, so 41 → 60 takes about 10 seconds,
-with the TV's volume bar showing the progress. TVs with their own speakers, and soundbars that accept a level,
-change at once.
+It is not instant: a soundbar tested with this app takes about 3.8 presses a second over HDMI-CEC, so 35 → 60
+takes about 7 seconds, with the TV's volume bar showing the progress. Presses already sent can't be called back:
+if you mute during a climb, the remaining volume-up presses still reach the soundbar and most soundbars unmute on
+volume up. Switching apps while muted is always safe. TVs with their own speakers, and soundbars that accept a
+level, change at once.
 
 ### If the TV's volume bar disappears
 
