@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">App Volume</string>
+    <string name="service_name">App Volume</string>
+    <string name="service_description">Sets the volume for each app when it opens. It only sees which app is on screen: it does not read the screen and does not touch the remote\'s buttons.</string>
+
+    <string name="status_on">App Volume is on</string>
+    <string name="status_on_sub">Choose what happens when each app opens</string>
+    <string name="status_off">App Volume is off</string>
+    <string name="status_off_sub">Select to see how to turn it on</string>
+
+    <string name="default_title">Apps you haven\'t set</string>
+    <string name="mode_remember">Remember my last volume</string>
+    <string name="mode_fixed">Always the same volume…</string>
+    <string name="mode_off">Don\'t change the volume</string>
+    <string name="mode_default">Use the default (%1$s)</string>
+
+    <string name="summary_fixed">Always %1$d</string>
+    <string name="summary_remember">Remembers: %1$d</string>
+    <string name="summary_remember_new">Remembers (nothing yet)</string>
+    <string name="summary_default">%1$s · default</string>
+
+    <string name="level_title">Volume for %1$s</string>
+    <string name="save">Save</string>
+
+    <string name="turn_on_title">Turn on App Volume</string>
+    <string name="turn_on_body">Settings → Accessibility → App Volume → On.\n\nIf the TV doesn\'t show it there (Android 13+ blocks apps installed outside the Play Store), run this from a computer:\n\nadb shell settings put secure enabled_accessibility_services %1$s\nadb shell settings put secure accessibility_enabled 1</string>
+    <string name="open_accessibility">Open Accessibility</string>
+</resources>

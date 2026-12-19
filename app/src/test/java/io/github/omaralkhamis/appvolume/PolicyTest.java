@@ -1,0 +1,82 @@
+package io.github.omaralkhamis.appvolume;
+
+import static org.junit.Assert.assertEquals;
+
+import org.junit.Test;
+
+public class PolicyTest {
+    private static Policy.Rule remember(int last) {
+        return new Policy.Rule(Policy.Mode.REMEMBER, 50, last);
+    }
+
+    private static Policy.Rule fixed(int level) {
+        return new Policy.Rule(Policy.Mode.FIXED, level, -1);
+    }
+
+    private static final Policy.Rule OFF = new Policy.Rule(Policy.Mode.OFF, 50, -1);
+
+    @Test
+    public void fixedAppGetsItsLevel() {
+        Policy.Decision d = Policy.onSwitch(OFF, fixed(60), 30);
+        assertEquals(60, d.setLevel);
+        assertEquals(-1, d.rememberForPrevious);
+    }
+
+    @Test
+    public void leavingARememberAppStoresTheVolumeItWasLeftAt() {
+        Policy.Decision d = Policy.onSwitch(remember(20), fixed(30), 45);
+        assertEquals(45, d.rememberForPrevious);
+        assertEquals(30, d.setLevel);
+    }
+
+    @Test
+    public void rememberAppGoesBackToItsLastLevel() {
+        Policy.Decision d = Policy.onSwitch(OFF, remember(35), 60);
+        assertEquals(35, d.setLevel);
+    }
+
+    @Test
+    public void rememberAppSeenForTheFirstTimeLeavesTheVolume() {
+        Policy.Decision d = Policy.onSwitch(OFF, remember(-1), 60);
+        assertEquals(-1, d.setLevel);
+    }
+
+    @Test
+    public void offAppLeavesTheVolume() {
+        Policy.Decision d = Policy.onSwitch(fixed(60), OFF, 60);
+        assertEquals(-1, d.setLevel);
+        assertEquals(-1, d.rememberForPrevious);
+    }
+
+    @Test
+    public void noChangeWhenAlreadyAtTheLevel() {
+        assertEquals(-1, Policy.onSwitch(null, fixed(40), 40).setLevel);
+    }
+
+    @Test
+    public void firstSwitchHasNothingToRemember() {
+        assertEquals(-1, Policy.onSwitch(null, fixed(40), 10).rememberForPrevious);
+    }
+
+    @Test
+    public void levelsAreClamped() {
+        assertEquals(100, Policy.onSwitch(null, fixed(150), 10).setLevel);
+        assertEquals(0, Policy.onSwitch(remember(1), fixed(-5), -3).rememberForPrevious);
+    }
+
+    @Test
+    public void onePressPerStep() {
+        assertEquals(23, Policy.presses(37, 60));
+        assertEquals(30, Policy.presses(60, 30));
+        assertEquals(0, Policy.presses(40, 40));
+    }
+
+    @Test
+    public void percentAndStepsConvertBothWays() {
+        assertEquals(60, Policy.toStep(60, 100));
+        assertEquals(9, Policy.toStep(60, 15));
+        assertEquals(60, Policy.toPercent(9, 15));
+        assertEquals(0, Policy.toStep(50, 0));
+        assertEquals(100, Policy.toPercent(15, 15));
+    }
+}
